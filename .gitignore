@@ -1,0 +1,47 @@
+# Terraform
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfvars
+!example.tfvars
+crash.log
+override.tf
+override.tf.json
+
+# Ansible
+*.retry
+.vault_pass
+.vault_pass.txt
+ansible/group_vars/**/vault.yml
+ansible/inventory/*.local.*
+
+# Secrets and local config
+.env
+.env.*
+*.pem
+*.key
+id_rsa*
+id_ed25519*
+secrets/
+
+# VM media and disk images (never commit)
+*.iso
+*.qcow2
+*.img
+*.raw
+*.vmdk
+*.vdi
+*.ova
+*.ovf
+
+# Raw captures and exports that may contain real hostnames or usernames
+*.pcap
+*.pcapng
+*.evtx
+raw-exports/
+
+# OS and editor
+.DS_Store
+*.swp
+.vscode/
+.idea/

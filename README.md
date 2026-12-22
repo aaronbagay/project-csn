@@ -1,0 +1,64 @@
+# Project CSN
+
+A purple-team home lab built as code. Every exercise follows the same loop: emulate one ATT&CK technique, predict the telemetry, hunt for it, write a detection, then prove the detection with formal test cases.
+
+> **Status:** in progress. The lab is being rebuilt from scratch as code on a single Ubuntu host. The status table below shows what exists today.
+
+## What this repo contains
+
+| Path | Contents |
+| --- | --- |
+| `labs/` | One report per exercise, written from `labs/_template.md`. Hypothesis first, then evidence, rule, and test cases. |
+| `detections/` | Detection rules as files: Sigma sources and exported Elastic rules, one per technique. |
+| `terraform/` | Libvirt networks, disks and VMs. |
+| `ansible/` | Configuration of the VMs: Elastic stack, agents, Atomic Red Team, attacker tooling. |
+| `scripts/` | Host setup and verification scripts. |
+| `docs/` | Host setup guide, architecture notes and decision records. |
+
+## The exercise loop
+
+1. Read the Atomic test with `-ShowDetails` only. Run nothing.
+2. Write a hypothesis before running anything: expected data source, event IDs and fields, process chain, and what would prove it wrong. It is never edited afterward.
+3. Prepare and run the attack.
+4. Compare the results with the prediction before writing a query.
+5. Save the rule, re-run, then run formal test cases: re-run, benign look-alike, near miss.
+6. Write the report and update the tracker.
+
+"No alert" only counts when the event is logged and an alerts export taken after a full rule cycle shows nothing.
+
+## Lab at a glance
+
+- **Host:** Ubuntu workstation running KVM/libvirt. The host is also a daily-use machine, so the lab network is isolated and has no route to the home LAN.
+- **Lab network:** `10.10.10.0/24`, gateway provided by an OPNsense VM.
+- **SIEM:** Elastic with Fleet; Elastic Agent and Sysmon on Windows endpoints, auditd on Linux.
+- **Emulation:** Atomic Red Team, plus Caldera in later tiers.
+
+| VM | Role | Defined in code | Configured in code |
+| --- | --- | --- | --- |
+| OPNsense | Lab gateway and firewall | No | No |
+| Elastic | SIEM and Fleet Server | No | No |
+| Windows 11 victim | Endpoint with Sysmon | No | No |
+| Kali | Attacker | No | No |
+| Linux victim | Endpoint with auditd | No | No |
+| Windows Server DC | Active Directory | No | No |
+| Zeek/Suricata sensor | Network detection | No | No |
+
+This table gets updated as each VM is brought under code.
+
+## ATT&CK coverage
+
+| Technique | Lab | Detected on first run | Rule |
+| --- | --- | --- | --- |
+| *Entries are added with each completed lab.* | | | |
+
+## Rebuilding the lab
+
+1. **Prepare the host.** Run `scripts/install-host-prereqs.sh`, log out and back in, then run `scripts/verify-host.sh`. It must report `0 failed`. See [`docs/host-setup.md`](docs/host-setup.md).
+2. **Build the lab.** Not available yet. These steps will be added once the first VMs are defined in `terraform/` and `ansible/`.
+
+## Scope and safety
+
+- The lab is isolated from any production or home network. Attack tooling runs only against VMs in this lab.
+- Only public tooling is used (Atomic Red Team, Caldera). No custom malware or payloads are published here.
+- No secrets are committed. Secrets live in an Ansible Vault file or an untracked variables file; see `.gitignore` and the pre-commit configuration.
+- Windows evaluation media is not distributed. Obtain it from Microsoft.
