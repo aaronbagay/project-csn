@@ -1,0 +1,62 @@
+# {{ ansible_managed }}
+server.host: {{ elastic_ip }}
+server.publicBaseUrl: https://{{ elastic_ip }}:5601
+server.ssl.enabled: true
+server.ssl.certificate: /etc/kibana/certs/server.crt
+server.ssl.key: /etc/kibana/certs/server.key
+
+# How Kibana logs in to Elasticsearch, and the CA it checks the certificate with.
+elasticsearch.hosts: ["https://{{ elastic_ip }}:9200"]
+elasticsearch.username: kibana_system
+elasticsearch.password: "{{ vault_kibana_system_password }}"
+elasticsearch.ssl.certificateAuthorities: ["{{ pki_dir }}/ca.crt"]
+
+# Detection rules and Fleet store secrets in Elasticsearch, encrypted with the
+# first key. If it changes, those can't be read any more. The second key keeps
+# you logged in when Kibana restarts.
+xpack.encryptedSavedObjects.encryptionKey: "{{ vault_kibana_encryption_key }}"
+xpack.security.encryptionKey: "{{ vault_kibana_session_key }}"
+
+# Fleet, defined here instead of clicked together in the web page.
+# Where agents check in for their instructions:
+xpack.fleet.fleetServerHosts:
+  - id: csn-fleet-server
+    name: CSN Fleet Server
+    is_default: true
+    host_urls: ["https://{{ elastic_ip }}:8220"]
+
+# Where agents send their data. They get the CA certificate along with it.
+xpack.fleet.outputs:
+  - id: csn-elasticsearch
+    name: CSN Elasticsearch
+    type: elasticsearch
+    is_default: true
+    is_default_monitoring: true
+    hosts: ["https://{{ elastic_ip }}:9200"]
+    config:
+      ssl:
+        certificate_authorities:
+          - |
+            {{ ca_certificate.content | b64decode | trim | indent(12) }}
+
+# What the agent on this VM does: run Fleet Server, and report this VM's own logs
+# and metrics.
+xpack.fleet.packages:
+  - name: fleet_server
+    version: latest
+  - name: system
+    version: latest
+xpack.fleet.agentPolicies:
+  - id: fleet-server-policy
+    name: Fleet Server
+    namespace: default
+    monitoring_enabled: [logs, metrics]
+    package_policies:
+      - id: fleet-server
+        name: fleet-server
+        package:
+          name: fleet_server
+      - id: fleet-server-system
+        name: fleet-server-system
+        package:
+          name: system

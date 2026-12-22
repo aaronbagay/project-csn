@@ -1,0 +1,332 @@
+# elastic.yml: install Elasticsearch, Kibana and Fleet Server on the Elastic VM.
+#
+# Run scripts/prepare-elastic-secrets.sh once, then from the ansible/ folder:
+#   ansible-playbook elastic.yml
+#
+# Each task describes a state, such as "this file has these contents". Ansible
+# changes only what differs, so a second run should report "changed=0".
+
+- name: Install the Elastic Stack
+  hosts: elastic
+  become: true # use sudo
+
+  vars:
+    # The three always need the same version, so it is set once.
+    elastic_version: "9.5.9"
+    elastic_ip: "{{ ansible_host }}" # from inventory/lab.yml
+    pki_dir: /etc/csn-pki
+
+  tasks:
+    # ---- Packages ----
+
+    # Elasticsearch's installer normally makes its own certificates and password.
+    # It skips that if it finds a configuration with security in it, so ours has
+    # to be there first, with the group that the installer would have created.
+    - name: Create Elasticsearch's group
+      ansible.builtin.group:
+        name: elasticsearch
+        system: true
+
+    - name: Create Elasticsearch's configuration folder
+      ansible.builtin.file:
+        path: /etc/elasticsearch
+        state: directory
+        group: elasticsearch
+        mode: "2750" # the 2 makes new files belong to the folder's group
+
+    - name: Configure Elasticsearch
+      ansible.builtin.template:
+        src: elasticsearch.yml.j2
+        dest: /etc/elasticsearch/elasticsearch.yml
+        group: elasticsearch
+        mode: "0640"
+      notify: Restart Elasticsearch
+
+    # apt only accepts packages signed with this key. The checksum makes sure that
+    # the key itself is the one we expect.
+    - name: Add Elastic's signing key
+      ansible.builtin.get_url:
+        url: https://artifacts.elastic.co/GPG-KEY-elasticsearch
+        dest: /etc/apt/keyrings/elastic.asc
+        checksum: "sha256:db52809c5f6b27f9c2bed45cb43e398c659275f3d35305653c6750a0db90f5eb"
+        mode: "0644"
+
+    - name: Add Elastic's package repository
+      ansible.builtin.copy:
+        dest: /etc/apt/sources.list.d/elastic.sources
+        content: |
+          Types: deb
+          URIs: https://artifacts.elastic.co/packages/9.x/apt
+          Suites: stable
+          Components: main
+          Signed-By: /etc/apt/keyrings/elastic.asc
+        mode: "0644"
+
+    - name: Install Elasticsearch, Kibana and Elastic Agent
+      ansible.builtin.apt:
+        name:
+          - "elasticsearch={{ elastic_version }}"
+          - "kibana={{ elastic_version }}"
+          - "elastic-agent={{ elastic_version }}"
+        update_cache: true # get the current package list first
+      # The normal agent package leaves out Fleet Server. This adds it.
+      environment:
+        ELASTIC_AGENT_FLAVOR: servers
+
+    # ---- Certificates ----
+
+    # The certificate authority (CA) signs the other certificates. Whoever trusts
+    # ca.crt trusts everything it signs. nameConstraints limits that to the lab,
+    # so a stolen ca.key can't be used to imitate your bank in your browser.
+    - name: Create the folder for the lab CA
+      ansible.builtin.file:
+        path: "{{ pki_dir }}"
+        state: directory
+        mode: "0755"
+
+    - name: Create the lab CA
+      ansible.builtin.command:
+        argv:
+          - openssl
+          - req
+          - -x509
+          - -newkey
+          - rsa:3072
+          - -noenc # no passphrase on the key; only root can read the file
+          - -days
+          - "3650"
+          - -subj
+          - /CN=Project CSN lab CA
+          - -addext
+          - nameConstraints=critical,permitted;IP:10.10.0.0/255.255.0.0,permitted;DNS:csn.internal
+          - -addext
+          - keyUsage=critical,keyCertSign,cRLSign
+          - -keyout
+          - "{{ pki_dir }}/ca.key"
+          - -out
+          - "{{ pki_dir }}/ca.crt"
+        creates: "{{ pki_dir }}/ca.crt" # skip this task if the file exists
+
+    - name: Create a certificate folder for each service
+      ansible.builtin.file:
+        path: "/etc/{{ item }}/certs"
+        state: directory
+        mode: "0755"
+      loop: [elasticsearch, kibana, elastic-agent]
+
+    # One certificate for each service, valid for the VM's address.
+    - name: Create the service certificates
+      ansible.builtin.command:
+        argv:
+          - openssl
+          - req
+          - -x509
+          - -newkey
+          - rsa:3072
+          - -noenc
+          - -days
+          - "825"
+          - -subj
+          - "/CN={{ item }}"
+          - -CA
+          - "{{ pki_dir }}/ca.crt"
+          - -CAkey
+          - "{{ pki_dir }}/ca.key"
+          - -addext
+          - basicConstraints=critical,CA:FALSE
+          - -addext
+          - "subjectAltName=IP:{{ elastic_ip }}"
+          - -addext
+          - extendedKeyUsage=serverAuth
+          - -keyout
+          - "/etc/{{ item }}/certs/server.key"
+          - -out
+          - "/etc/{{ item }}/certs/server.crt"
+        creates: "/etc/{{ item }}/certs/server.crt"
+      loop: [elasticsearch, kibana, elastic-agent]
+
+    # Elasticsearch and Kibana run as their own users, which are in a group with
+    # the same name. Elastic Agent runs as root.
+    - name: Let each service read its own key
+      ansible.builtin.file:
+        path: "/etc/{{ item.service }}/certs/server.key"
+        group: "{{ item.group }}"
+        mode: "0640"
+      loop:
+        - { service: elasticsearch, group: elasticsearch }
+        - { service: kibana, group: kibana }
+        - { service: elastic-agent, group: root }
+
+    - name: Read the CA certificate, to put it in Kibana's configuration
+      ansible.builtin.slurp:
+        src: "{{ pki_dir }}/ca.crt"
+      register: ca_certificate
+
+    - name: Copy the CA certificate to this computer
+      ansible.builtin.fetch:
+        src: "{{ pki_dir }}/ca.crt"
+        dest: ~/.cache/project-csn/csn-ca.crt
+        flat: true
+
+    # ---- Elasticsearch ----
+
+    # By default Elasticsearch takes half of the memory. This leaves more for
+    # Kibana and Fleet Server, which share the VM.
+    - name: Limit Elasticsearch's memory
+      ansible.builtin.copy:
+        dest: /etc/elasticsearch/jvm.options.d/heap.options
+        content: |
+          -Xms4g
+          -Xmx4g
+        mode: "0644"
+      notify: Restart Elasticsearch
+
+    - name: List what is in Elasticsearch's keystore
+      ansible.builtin.command: /usr/share/elasticsearch/bin/elasticsearch-keystore list
+      register: keystore
+      changed_when: false # it only looks
+
+    # The password of "elastic", the administrator.
+    - name: Set the administrator's password
+      ansible.builtin.command:
+        cmd: /usr/share/elasticsearch/bin/elasticsearch-keystore add --stdin bootstrap.password
+        stdin: "{{ vault_elastic_password }}"
+      when: "'bootstrap.password' not in keystore.stdout_lines"
+      changed_when: true
+      no_log: true # keep the password off the screen
+
+    # Handlers normally run at the end. Kibana needs a configured Elasticsearch,
+    # so run them now. On the first run this is also what starts it.
+    - name: Restart Elasticsearch now if its configuration changed
+      ansible.builtin.meta: flush_handlers
+
+    - name: Keep Elasticsearch running, also after a reboot
+      ansible.builtin.systemd_service:
+        name: elasticsearch
+        state: started
+        enabled: true
+
+    - name: Set the password that Kibana logs in with
+      ansible.builtin.uri:
+        url: "https://{{ elastic_ip }}:9200/_security/user/kibana_system/_password"
+        method: POST
+        ca_path: "{{ pki_dir }}/ca.crt"
+        url_username: elastic
+        url_password: "{{ vault_elastic_password }}"
+        force_basic_auth: true
+        body_format: json
+        body:
+          password: "{{ vault_kibana_system_password }}"
+      register: kibana_password
+      until: kibana_password.status == 200
+      retries: 30
+      delay: 5
+      no_log: true
+
+    # ---- Kibana ----
+
+    - name: Configure Kibana
+      ansible.builtin.template:
+        src: kibana.yml.j2
+        dest: /etc/kibana/kibana.yml
+        group: kibana
+        mode: "0640" # it holds a password and two keys
+      no_log: true
+      notify: Restart Kibana
+
+    - name: Restart Kibana now if its configuration changed
+      ansible.builtin.meta: flush_handlers
+
+    - name: Keep Kibana running, also after a reboot
+      ansible.builtin.systemd_service:
+        name: kibana
+        state: started
+        enabled: true
+
+    # Kibana creates the policy from kibana.yml after it starts, which includes
+    # downloading the integrations. Fleet Server can't enroll before that.
+    - name: Wait for Kibana to create the Fleet Server policy
+      ansible.builtin.uri:
+        url: "https://{{ elastic_ip }}:5601/api/fleet/agent_policies/fleet-server-policy"
+        ca_path: "{{ pki_dir }}/ca.crt"
+        url_username: elastic
+        url_password: "{{ vault_elastic_password }}"
+        force_basic_auth: true
+      register: fleet_policy
+      until: fleet_policy.status == 200
+      retries: 60
+      delay: 5
+      no_log: true
+
+    # ---- Fleet Server ----
+
+    - name: Keep Elastic Agent running, also after a reboot
+      ansible.builtin.systemd_service:
+        name: elastic-agent
+        state: started
+        enabled: true
+
+    # Fleet Server is an Elastic Agent with a special policy. The agent becomes
+    # that by enrolling, which only has to happen once. A fresh agent has nowhere
+    # to send its data, so this command prints an answer but also returns an error.
+    - name: Ask the agent whether it is enrolled
+      ansible.builtin.command: elastic-agent status --output=json
+      register: agent_status
+      until: "'is_managed' in agent_status.stdout"
+      failed_when: "'is_managed' not in agent_status.stdout"
+      retries: 10
+      delay: 3
+      changed_when: false
+
+    - name: Turn the agent into Fleet Server
+      when: not (agent_status.stdout | from_json).info.is_managed
+      no_log: true # the token is a password too
+      block:
+        - name: Create a token that Fleet Server logs in to Elasticsearch with
+          ansible.builtin.uri:
+            url: "https://{{ elastic_ip }}:9200/_security/service/elastic/fleet-server/credential/token"
+            method: POST
+            ca_path: "{{ pki_dir }}/ca.crt"
+            url_username: elastic
+            url_password: "{{ vault_elastic_password }}"
+            force_basic_auth: true
+          register: service_token
+
+        - name: Enroll
+          ansible.builtin.command:
+            argv:
+              - elastic-agent
+              - enroll
+              - --force # don't ask for confirmation
+              - "--url=https://{{ elastic_ip }}:8220"
+              - "--certificate-authorities={{ pki_dir }}/ca.crt"
+              - "--fleet-server-es=https://{{ elastic_ip }}:9200"
+              - "--fleet-server-es-ca={{ pki_dir }}/ca.crt"
+              - "--fleet-server-service-token={{ service_token.json.token.value }}"
+              - --fleet-server-policy=fleet-server-policy
+              - --fleet-server-cert=/etc/elastic-agent/certs/server.crt
+              - --fleet-server-cert-key=/etc/elastic-agent/certs/server.key
+          changed_when: true
+
+    - name: Wait until Fleet Server is healthy
+      ansible.builtin.uri:
+        url: "https://{{ elastic_ip }}:8220/api/status"
+        ca_path: "{{ pki_dir }}/ca.crt"
+      register: fleet_status
+      until: fleet_status.status == 200
+      retries: 30
+      delay: 5
+
+  # Handlers only run when a task that "notifies" them changed something.
+  handlers:
+    - name: Restart Elasticsearch
+      ansible.builtin.systemd_service:
+        name: elasticsearch
+        state: restarted
+        daemon_reload: true # let systemd notice the newly installed service
+
+    - name: Restart Kibana
+      ansible.builtin.systemd_service:
+        name: kibana
+        state: restarted
+        daemon_reload: true

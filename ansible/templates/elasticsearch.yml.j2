@@ -1,0 +1,20 @@
+# {{ ansible_managed }}
+cluster.name: csn
+node.name: elastic
+path.data: /var/lib/elasticsearch
+path.logs: /var/log/elasticsearch
+
+# One server, so don't look for others to form a cluster with.
+discovery.type: single-node
+
+# 9200 is the API that Kibana, Fleet and the agents use. 9300 is only for other
+# Elasticsearch servers, so it stays on the loopback address.
+http.host: {{ elastic_ip }}
+transport.host: 127.0.0.1
+
+# Require a login, and encrypt every connection with our own certificate.
+xpack.security.enabled: true
+xpack.security.http.ssl:
+  enabled: true
+  certificate: certs/server.crt
+  key: certs/server.key

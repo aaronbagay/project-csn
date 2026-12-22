@@ -38,7 +38,7 @@ A purple-team home lab built as code. Every exercise follows the same loop: emul
 | VM | Role | Defined in code | Configured in code |
 | --- | --- | --- | --- |
 | OPNsense | Lab gateway and firewall | Yes | Yes |
-| Elastic | SIEM and Fleet Server | Yes | No |
+| Elastic | SIEM and Fleet Server | Yes | Yes |
 | Windows 11 victim | Endpoint with Sysmon | No | No |
 | Kali | Attacker | No | No |
 | Linux victim | Endpoint with auditd | No | No |
@@ -59,7 +59,8 @@ This table gets updated as each VM is brought under code.
 2. **Create the networks and the firewall VM.** Run `scripts/prepare-opnsense.sh` and `scripts/prepare-elastic.sh`. Then, in `terraform/`, run `terraform init` and `terraform apply`. From the repo root, run `scripts/verify-networks.sh`. It must report `0 failed`.
 3. **Set up the firewall.** Start it with `virsh -c qemu:///system start --console csn-opnsense`, press Enter at the configuration importer prompt and type `cd0`. Then run `scripts/verify-opnsense.sh`. It must report `0 failed`.
 4. **Start the Elastic VM.** With the firewall running, run `virsh -c qemu:///system start csn-elastic`, then `scripts/verify-elastic-vm.sh`, It must report `0 failed`.
-5. **Build other VMs.** Not available yet.
+5. **Install Elastic.** Run `scripts/prepare-elastic-secrets.sh`. Then, in `ansible/`, run `ansible-playbook elastic.yml`. From the repo root, run `scripts/verify-elastic.sh`. It must report `0 failed`. Kibana is at `https://10.10.10.10:5601`.
+6. **Build other VMs.** Not available yet.
 
 ## Scope and safety
 
