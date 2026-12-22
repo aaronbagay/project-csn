@@ -30,7 +30,7 @@ A purple-team home lab built as code. Every exercise follows the same loop: emul
 ## Lab at a glance
 
 - **Host:** Ubuntu workstation running KVM/libvirt. The host is also a daily-use machine, so the lab network is isolated and has no route to the home LAN.
-- **Lab network:** `10.10.10.0/24`, gateway provided by an OPNsense VM. Victim and attacker have no internet luunless a firewall rule is switched on.
+- **Lab network:** management `10.10.10.0/24`, victim `10.10.20.0/24`, and attacker `10.10.30.0/24`, defined in `terraform/`. Victim and attacker have no internet unless a firewall rule is switched on.
 - **SIEM:** Elastic with Fleet; Elastic Agent and Sysmon on Windows endpoints, auditd on Linux.
 - **Emulation:** Atomic Red Team, plus Caldera in later tiers.
 
@@ -55,8 +55,8 @@ This table gets updated as each VM is brought under code.
 ## Rebuilding the lab
 
 1. **Prepare the host.** Run `scripts/install-host-prereqs.sh`, log out and back in, then run `scripts/verify-host.sh`. It must report `0 failed`. See [`docs/host-setup.md`](docs/host-setup.md).
-2. **Build the lab.** Not available yet. These steps will be added once the first VMs are defined in `terraform/` and `ansible/`.
-3. **Set up the firewall.** Start it with `virsch -c qemu:///system start --console cns-opnsense`, press Enter at the configuration importer prompt and type `cd0`. Then run `scripts/verify-opnsense.sh`. It must report `0 failed`.
+2. **Create the networks and the firewall VM.** Run `scripts/prepare-opnsense.sh`. Then, in `terraform/`, run `terraform init` and `terraform apply`. From the repo root, run `scripts/verify-networks.sh`. It must report `0 failed`.
+3. **Set up the firewall.** Start it with `virsh -c qemu:///system start --console csn-opnsense`, press Enter at the configuration importer prompt and type `cd0`. Then run `scripts/verify-opnsense.sh`. It must report `0 failed`.
 4. **Build the other VMs.** Not available yet.
 
 ## Scope and safety
