@@ -19,10 +19,40 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
+  shellcheck:
+    name: ShellCheck
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: shellcheck scripts/*.sh
+
+  # hashFiles() is not available in job-level conditions, so look for files here.
+  detect:
+    name: Detect content
+    runs-on: ubuntu-latest
+    outputs:
+      terraform: ${{ steps.find.outputs.terraform }}
+      ansible: ${{ steps.find.outputs.ansible }}
+      sigma: ${{ steps.find.outputs.sigma }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: find
+        env:
+          TERRAFORM: ${{ hashFiles('terraform/**/*.tf') != '' }}
+          ANSIBLE: ${{ hashFiles('ansible/**/*.yml', 'ansible/**/*.yaml') != '' }}
+          SIGMA: ${{ hashFiles('detections/sigma/**/*.yml') != '' }}
+        run: |
+          {
+            echo "terraform=$TERRAFORM"
+            echo "ansible=$ANSIBLE"
+            echo "sigma=$SIGMA"
+          } >> "$GITHUB_OUTPUT"
+
   terraform:
     name: Terraform fmt and validate
     runs-on: ubuntu-latest
-    if: ${{ hashFiles('terraform/**/*.tf') != '' }}
+    needs: detect
+    if: needs.detect.outputs.terraform == 'true'
     steps:
       - uses: actions/checkout@v4
       - uses: hashicorp/setup-terraform@v3
@@ -33,7 +63,8 @@ jobs:
   ansible:
     name: ansible-lint
     runs-on: ubuntu-latest
-    if: ${{ hashFiles('ansible/**/*.yml', 'ansible/**/*.yaml') != '' }}
+    needs: detect
+    if: needs.detect.outputs.ansible == 'true'
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -45,7 +76,8 @@ jobs:
   sigma:
     name: Sigma rule check
     runs-on: ubuntu-latest
-    if: ${{ hashFiles('detections/sigma/**/*.yml') != '' }}
+    needs: detect
+    if: needs.detect.outputs.sigma == 'true'
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
