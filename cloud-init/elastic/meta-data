@@ -1,0 +1,4 @@
+# cloud-init applies the settings once per instance-id. The same id on a later
+# boot means "already done".
+instance-id: csn-elastic
+local-hostname: elastic

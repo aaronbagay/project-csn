@@ -1,0 +1,14 @@
+version: 2
+ethernets:
+  lan: # a label for this file only
+    match:
+      name: "en*" # the VM's only network card
+    dhcp4: false
+    addresses:
+      - 10.10.10.10/24 # below .100, because OPNsense's DHCP starts there
+    routes:
+      - to: default
+        via: 10.10.10.1 # OPNsense
+    nameservers:
+      addresses:
+        - 10.10.10.1 # OPNsense

@@ -1,0 +1,14 @@
+#cloud-config
+# The first line above has to stay first: cloud-init ignores the file without it.
+users:
+  - name: csn
+    shell: /bin/bash
+    # Allow sudo without a password, so Ansible can install software. The SSH key
+    # is the only way in, so whoever holds it controls this VM.
+    sudo: "ALL=(ALL) NOPASSWD:ALL"
+    # prepare-elastic.sh puts the public half of your lab key here.
+    ssh_authorized_keys:
+      - "@SSH_PUBLIC_KEY@"
+
+# No password logins over SSH.
+ssh_pwauth: false
