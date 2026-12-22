@@ -45,3 +45,6 @@ raw-exports/
 *.swp
 .vscode/
 .idea/
+
+HANDOFF.md
+CLAUDE.md

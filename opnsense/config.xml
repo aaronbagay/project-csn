@@ -1,0 +1,256 @@
+<?xml version="1.0"?>
+<!--
+  The whole firewall configuration, read once at first boot.
+  OPNsense removes these comments when it saves its own copy.
+
+  Interface   Role         Card     Address
+  wan         internet     vtnet0   from libvirt's "default" network
+  lan         MANAGEMENT   vtnet1   10.10.10.1/24
+  opt1        VICTIM       vtnet2   10.10.20.1/24
+  opt2        ATTACKER     vtnet3   10.10.30.1/24
+
+  The names wan, lan and opt1 are fixed inside OPNsense. The card numbers
+  follow the order of the interfaces in terraform/opnsense.tf.
+-->
+<opnsense>
+  <system>
+    <hostname>opnsense</hostname>
+    <domain>csn.internal</domain>
+    <timezone>Etc/UTC</timezone>
+    <timeservers>0.opnsense.pool.ntp.org 1.opnsense.pool.ntp.org</timeservers>
+
+    <group>
+      <name>admins</name>
+      <description>System Administrators</description>
+      <scope>system</scope>
+      <gid>1999</gid>
+      <member>0</member>
+      <priv>page-all</priv>
+    </group>
+    <user>
+      <name>root</name>
+      <descr>System Administrator</descr>
+      <scope>system</scope>
+      <groupname>admins</groupname>
+      <!-- This repo is public, so no hash is stored here.
+           prepare-opnsense.sh asks for a password and fills this in. -->
+      <password>@ROOT_PASSWORD_HASH@</password>
+      <uid>0</uid>
+    </user>
+
+    <webgui>
+      <protocol>https</protocol>
+    </webgui>
+
+    <!-- Keep the text console on the serial port, for `virsh console`. -->
+    <primaryconsole>serial</primaryconsole>
+    <secondaryconsole>video</secondaryconsole>
+    <serialspeed>115200</serialspeed>
+    <!-- Ask for a login on the console instead of opening the menu directly. -->
+    <disableconsolemenu>1</disableconsolemenu>
+    <!-- The lab is IPv4 only: no rule below lets IPv6 through. -->
+  </system>
+
+  <interfaces>
+    <wan>
+      <enable>1</enable>
+      <if>vtnet0</if>
+      <ipaddr>dhcp</ipaddr>
+      <!-- Drop new inbound connections from private and unassigned ranges.
+           Replies to outbound traffic are still allowed. -->
+      <blockpriv>1</blockpriv>
+      <blockbogons>1</blockbogons>
+    </wan>
+    <lan>
+      <enable>1</enable>
+      <if>vtnet1</if>
+      <descr>MANAGEMENT</descr>
+      <ipaddr>10.10.10.1</ipaddr>
+      <subnet>24</subnet>
+    </lan>
+    <opt1>
+      <enable>1</enable>
+      <if>vtnet2</if>
+      <descr>VICTIM</descr>
+      <ipaddr>10.10.20.1</ipaddr>
+      <subnet>24</subnet>
+    </opt1>
+    <opt2>
+      <enable>1</enable>
+      <if>vtnet3</if>
+      <descr>ATTACKER</descr>
+      <ipaddr>10.10.30.1</ipaddr>
+      <subnet>24</subnet>
+    </opt2>
+  </interfaces>
+
+  <!-- DHCP: dnsmasq hands out .100 to .199 on each lab network. Its own DNS
+       server is off (port 0), because Unbound does that job. -->
+  <dnsmasq>
+    <enable>1</enable>
+    <port>0</port>
+    <interface>lan,opt1,opt2</interface>
+    <dhcp_ranges>
+      <interface>lan</interface>
+      <start_addr>10.10.10.100</start_addr>
+      <end_addr>10.10.10.199</end_addr>
+    </dhcp_ranges>
+    <dhcp_ranges>
+      <interface>opt1</interface>
+      <start_addr>10.10.20.100</start_addr>
+      <end_addr>10.10.20.199</end_addr>
+    </dhcp_ranges>
+    <dhcp_ranges>
+      <interface>opt2</interface>
+      <start_addr>10.10.30.100</start_addr>
+      <end_addr>10.10.30.199</end_addr>
+    </dhcp_ranges>
+    <!-- DHCP option 6 is the DNS server. Victim and attacker get a public one
+         (Quad9), so the internet rule below controls their DNS as well. If
+         they used OPNsense, lookups would leave the lab with that rule off. -->
+    <dhcp_options>
+      <type>set</type>
+      <option>6</option>
+      <interface>lan</interface>
+      <value>10.10.10.1</value>
+    </dhcp_options>
+    <dhcp_options>
+      <type>set</type>
+      <option>6</option>
+      <interface>opt1</interface>
+      <value>9.9.9.9</value>
+    </dhcp_options>
+    <dhcp_options>
+      <type>set</type>
+      <option>6</option>
+      <interface>opt2</interface>
+      <value>9.9.9.9</value>
+    </dhcp_options>
+  </dnsmasq>
+
+  <!-- DNS server for the management network. -->
+  <unbound>
+    <enable>1</enable>
+  </unbound>
+
+  <OPNsense>
+    <Firewall>
+      <!-- An alias is a named list of addresses that rules can use. -->
+      <Alias>
+        <aliases>
+          <alias>
+            <enabled>1</enabled>
+            <name>private_nets</name>
+            <type>network</type>
+            <!-- One per line: the three private ranges, which cover the home
+                 LAN and this host, then the range Tailscale uses, then
+                 link-local. -->
+            <content>10.0.0.0/8
+172.16.0.0/12
+192.168.0.0/16
+100.64.0.0/10
+169.254.0.0/16</content>
+            <description>Home LAN, this host, the lab: everything but the internet</description>
+          </alias>
+        </aliases>
+      </Alias>
+
+      <!-- Each rule applies to traffic coming IN to OPNsense from that network.
+           The first match wins, and anything that matches no rule is blocked.
+
+           The order is not only <sequence>. OPNsense checks every rule that
+           names several interfaces before any rule that names one. So the two
+           "opt1,opt2" rules run first, and are written to be safe there.
+
+           <destination_not>1 turns a rule around: "anywhere EXCEPT". That is
+           how "internet" is written here, and it is what keeps lab VMs away
+           from the home LAN and this host. -->
+      <Filter>
+        <rules>
+          <!-- "(self)" is every address OPNsense has. Without this rule, the
+               attacker and victim rules below would also open its .1 addresses. -->
+          <rule>
+            <enabled>1</enabled>
+            <sequence>10</sequence>
+            <action>block</action>
+            <interface>opt1,opt2</interface>
+            <destination_net>(self)</destination_net>
+            <log>1</log>
+            <description>Victim and attacker cannot touch the firewall</description>
+          </rule>
+          <!-- THE SWITCH: enabled is 0, so this rule does nothing until you
+               turn it on in the web GUI. Turn it off again afterwards. -->
+          <rule>
+            <enabled>0</enabled>
+            <sequence>20</sequence>
+            <action>pass</action>
+            <interface>opt1,opt2</interface>
+            <destination_net>private_nets</destination_net>
+            <destination_not>1</destination_not>
+            <log>1</log>
+            <description>SWITCH: internet for victim and attacker</description>
+          </rule>
+
+          <!-- Management -->
+          <rule>
+            <enabled>1</enabled>
+            <sequence>30</sequence>
+            <action>pass</action>
+            <interface>lan</interface>
+            <source_net>lan</source_net>
+            <destination_net>(self)</destination_net>
+            <description>Management can use OPNsense itself (web GUI, DNS)</description>
+          </rule>
+          <rule>
+            <enabled>1</enabled>
+            <sequence>40</sequence>
+            <action>pass</action>
+            <interface>lan</interface>
+            <source_net>lan</source_net>
+            <destination_net>opt1</destination_net>
+            <description>Management can reach victims</description>
+          </rule>
+          <rule>
+            <enabled>1</enabled>
+            <sequence>50</sequence>
+            <action>pass</action>
+            <interface>lan</interface>
+            <source_net>lan</source_net>
+            <destination_net>opt2</destination_net>
+            <description>Management can reach attackers</description>
+          </rule>
+          <rule>
+            <enabled>1</enabled>
+            <sequence>60</sequence>
+            <action>pass</action>
+            <interface>lan</interface>
+            <source_net>lan</source_net>
+            <destination_net>private_nets</destination_net>
+            <destination_not>1</destination_not>
+            <description>Management has internet</description>
+          </rule>
+
+          <!-- Attack traffic, in both directions -->
+          <rule>
+            <enabled>1</enabled>
+            <sequence>70</sequence>
+            <action>pass</action>
+            <interface>opt2</interface>
+            <source_net>opt2</source_net>
+            <destination_net>opt1</destination_net>
+            <description>Attacker can attack victims</description>
+          </rule>
+          <rule>
+            <enabled>1</enabled>
+            <sequence>80</sequence>
+            <action>pass</action>
+            <interface>opt1</interface>
+            <source_net>opt1</source_net>
+            <destination_net>opt2</destination_net>
+            <description>Victims can call back to the attacker (reverse shells)</description>
+          </rule>
+        </rules>
+      </Filter>
+    </Firewall>
+  </OPNsense>
+</opnsense>

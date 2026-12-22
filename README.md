@@ -11,6 +11,7 @@ A purple-team home lab built as code. Every exercise follows the same loop: emul
 | `labs/` | One report per exercise, written from `labs/_template.md`. Hypothesis first, then evidence, rule, and test cases. |
 | `detections/` | Detection rules as files: Sigma sources and exported Elastic rules, one per technique. |
 | `terraform/` | Libvirt networks, disks and VMs. |
+| `opnsense/` | The firewall's configuration imported at first boot. |
 | `ansible/` | Configuration of the VMs: Elastic stack, agents, Atomic Red Team, attacker tooling. |
 | `scripts/` | Host setup and verification scripts. |
 | `docs/` | Host setup guide, architecture notes and decision records. |
@@ -29,13 +30,13 @@ A purple-team home lab built as code. Every exercise follows the same loop: emul
 ## Lab at a glance
 
 - **Host:** Ubuntu workstation running KVM/libvirt. The host is also a daily-use machine, so the lab network is isolated and has no route to the home LAN.
-- **Lab network:** `10.10.10.0/24`, gateway provided by an OPNsense VM.
+- **Lab network:** `10.10.10.0/24`, gateway provided by an OPNsense VM. Victim and attacker have no internet luunless a firewall rule is switched on.
 - **SIEM:** Elastic with Fleet; Elastic Agent and Sysmon on Windows endpoints, auditd on Linux.
 - **Emulation:** Atomic Red Team, plus Caldera in later tiers.
 
 | VM | Role | Defined in code | Configured in code |
 | --- | --- | --- | --- |
-| OPNsense | Lab gateway and firewall | No | No |
+| OPNsense | Lab gateway and firewall | Yes | Yes |
 | Elastic | SIEM and Fleet Server | No | No |
 | Windows 11 victim | Endpoint with Sysmon | No | No |
 | Kali | Attacker | No | No |
@@ -55,6 +56,8 @@ This table gets updated as each VM is brought under code.
 
 1. **Prepare the host.** Run `scripts/install-host-prereqs.sh`, log out and back in, then run `scripts/verify-host.sh`. It must report `0 failed`. See [`docs/host-setup.md`](docs/host-setup.md).
 2. **Build the lab.** Not available yet. These steps will be added once the first VMs are defined in `terraform/` and `ansible/`.
+3. **Set up the firewall.** Start it with `virsch -c qemu:///system start --console cns-opnsense`, press Enter at the configuration importer prompt and type `cd0`. Then run `scripts/verify-opnsense.sh`. It must report `0 failed`.
+4. **Build the other VMs.** Not available yet.
 
 ## Scope and safety
 
