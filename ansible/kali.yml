@@ -4,7 +4,7 @@
 
   vars:
     kali_tools:
-     - nmap
+      - nmap
 
   tasks:
     - name: Check that internet switch is on
