@@ -1,21 +1,82 @@
+# kali.yml: install the attack tools on the Kali VM.
+#
+# Turn on OPNsense's internet switch first. Then, from the ansible/ folder:
+#   ansible-playbook kali.yml
+# Turn the switch off again afterwards.
+#
+# To add a tool, add its package to kali_tools and run the playbook again.
+# Installed tools are left as they are, so a second run reports "changed=0".
+
 - name: Install the attack tools
   hosts: kali
-  become: true
+  become: true # use sudo
 
   vars:
+    # Only what the exercises use, so this list also documents them.
     kali_tools:
-      - nmap
+      - git # downloads Atomic Red Team below
+      - nmap # network and port scanner
+      - powershell # PowerShell 7 (pwsh), which runs Atomic Red Team
+
+    # Atomic Red Team comes from GitHub in three parts. Each one is pinned to a
+    # commit, so a rebuilt lab gets exactly the same tests. To update a part,
+    # change its commit and run the playbook again.
+    #
+    # PowerShell looks for modules in this folder by itself. A module's folder
+    # must have the module's exact name, including capitals.
+    module_folder: "/home/{{ ansible_user }}/.local/share/powershell/Modules"
+    atomic_folder: "/home/{{ ansible_user }}/AtomicRedTeam"
+    atomic_red_team:
+      # Lets PowerShell read YAML, the format that the tests are written in.
+      - repo: https://github.com/cloudbase/powershell-yaml.git
+        dest: "{{ module_folder }}/powershell-yaml"
+        version: ff33210a3edebda27cedcbab40d4524a11d5e199 # v0.4.12
+      # The Invoke-AtomicTest command.
+      - repo: https://github.com/redcanaryco/invoke-atomicredteam.git
+        dest: "{{ module_folder }}/Invoke-AtomicRedTeam"
+        version: ad1356ae4fdeffa9e9a5f7e76af8310620af762c # v2.3.0
+      # The tests themselves, about 400 MB. This project has no version numbers.
+      - repo: https://github.com/redcanaryco/atomic-red-team.git
+        dest: "{{ atomic_folder }}/atomic-red-team"
+        version: a0e3f9bc69fed2fd711bd1f1aa87a40c33482fe6 # 2026-11-06
 
   tasks:
-    - name: Check that internet switch is on
+    # Without this check, a forgotten switch would show up as a long wait and a
+    # confusing download error. 9.9.9.9 is Quad9, the DNS server that Kali uses.
+    - name: Check that the internet switch is on
       ansible.builtin.wait_for:
         host: 9.9.9.9
         port: 53
         timeout: 10
         msg: Kali has no internet. Turn on the internet switch in OPNsense.
 
-    - name: Install the attack tools
+    # update_cache downloads the current package list first. An old list can point
+    # to files that the server no longer has.
+    - name: Install the tools
       ansible.builtin.apt:
         name: "{{ kali_tools }}"
         state: present
         update_cache: true
+
+    # become: false means "as csn, not root", because csn runs the tests. depth: 1
+    # skips the project's history, and refspec asks for the pinned commit, which
+    # such a short download may leave out.
+    - name: Download Atomic Red Team
+      become: false
+      ansible.builtin.git:
+        repo: "{{ item.repo }}"
+        dest: "{{ item.dest }}"
+        version: "{{ item.version }}"
+        refspec: "{{ item.version }}"
+        depth: 1
+      loop: "{{ atomic_red_team }}"
+      loop_control:
+        label: "{{ item.dest | basename }}"
+
+    # Invoke-AtomicTest looks for the tests in ~/AtomicRedTeam/atomics.
+    - name: Link the tests to where Invoke-AtomicTest looks
+      become: false
+      ansible.builtin.file:
+        src: "{{ atomic_folder }}/atomic-red-team/atomics"
+        dest: "{{ atomic_folder }}/atomics"
+        state: link

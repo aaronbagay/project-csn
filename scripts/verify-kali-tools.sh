@@ -41,6 +41,15 @@ in_vm() { "${SSH[@]}" "$1"; }
 # network address. The victim network has nothing to scan yet.
 nmap_reports() { in_vm "sudo nmap -n -sS -p $1 127.0.0.1" | grep -Eq "^$1/tcp +$2 "; }
 
+# atomic_test_is_listed: Invoke-AtomicTest loads and finds a test, here the one
+# from Lab 03. -ShowDetailsBrief only prints the test's name and runs nothing.
+# -anyOS is needed because it is a Windows test, and Kali would hide it.
+atomic_test_is_listed() {
+  local list
+  list="$(in_vm "pwsh -NoProfile -Command 'Invoke-AtomicTest T1059.003 -TestNumbers 1 -ShowDetailsBrief -anyOS'")"
+  [[ "${list}" == *"T1059.003-1 "* ]]
+}
+
 internet_is_blocked() {
   in_vm "timeout 5 bash -c '</dev/tcp/9.9.9.9/53'"
   [[ "$?" -eq 124 ]] # a timeout, because OPNsense drops packets silently
@@ -56,6 +65,8 @@ check "nmap is installed" in_vm "command -v nmap"
 # An open and a closed port, because a broken scan could report either for both.
 check "nmap finds Kali's SSH port open" nmap_reports 22 open
 check "nmap finds an unused port closed" nmap_reports 4444 closed
+check "PowerShell 7 is installed" in_vm "pwsh --version | grep -q '^PowerShell 7\.'"
+check "Atomic Red Team loads and finds its tests" atomic_test_is_listed
 check "Kali has no internet (the switch is off again)" internet_is_blocked
 
 echo
