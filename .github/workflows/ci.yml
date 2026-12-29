@@ -70,7 +70,8 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - run: pip install ansible-lint
+      # The full ansible package includes the modules for Windows.
+      - run: pip install ansible ansible-lint
       - run: ansible-lint ansible/
 
   sigma:
