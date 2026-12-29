@@ -80,13 +80,13 @@ same_versions() {
   local es kibana agent
   es="$(get "${ES}" | python3 -c 'import json, sys; print(json.load(sys.stdin)["version"]["number"])')"
   kibana="$(get "${KIBANA}/api/status" | python3 -c 'import json, sys; print(json.load(sys.stdin)["version"]["number"])')"
-  agent="$(get "${KIBANA}/api/fleet/agents" | python3 -c 'import json, sys; print(json.load(sys.stdin)["items"][0]["agent"]["version"])')"
+  agent="$(get "${KIBANA}/api/fleet/agents" | python3 -c 'import json, sys; print([a for a in json.load(sys.stdin)["items"] if a["policy_id"] == "fleet-server-policy"][0]["agent"]["version"])')"
   [[ -n "${es}" && "${es}" == "${kibana}" && "${es}" == "${agent}" ]]
 }
 
 fleet_server_is_healthy() { get "${FLEET}/api/status" | json 'd["status"] == "HEALTHY"'; }
 fleet_agent_is_online() {
-  get "${KIBANA}/api/fleet/agents" | json '[a["status"] for a in d["items"]] == ["online"]'
+  get "${KIBANA}/api/fleet/agents" | json '[a["status"] for a in d["items"] if a["policy_id"] == "fleet-server-policy"] == ["online"]'
 }
 
 # recent <index pattern>: is there any event from the last ten minutes?

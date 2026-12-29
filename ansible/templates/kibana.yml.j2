@@ -39,12 +39,16 @@ xpack.fleet.outputs:
           - |
             {{ ca_certificate.content | b64decode | trim | indent(12) }}
 
-# What the agent on this VM does: run Fleet Server, and report this VM's own logs
-# and metrics.
+# What the agents do. Each policy is a list of integrations, and an agent gets one
+# policy when it enrolls:
+#   Fleet Server   the agent on this VM: run Fleet Server, report this VM's logs
+#   Windows        Windows victims: Sysmon, PowerShell, Security log and more
 xpack.fleet.packages:
   - name: fleet_server
     version: latest
   - name: system
+    version: latest
+  - name: windows
     version: latest
 xpack.fleet.agentPolicies:
   - id: fleet-server-policy
@@ -60,3 +64,43 @@ xpack.fleet.agentPolicies:
         name: fleet-server-system
         package:
           name: system
+
+  - id: windows-policy
+    name: Windows
+    namespace: default
+    monitoring_enabled: [logs, metrics]
+    package_policies:
+      # The Windows event logs Security, System and Application, and metrics.
+      - id: windows-system
+        name: windows-system
+        package:
+          name: system
+      # Sysmon and Windows PowerShell, among others.
+      - id: windows-windows
+        name: windows-windows
+        package:
+          name: windows
+      # PowerShell 7 writes to a log of its own, which the integration doesn't read.
+      # So add it a second time, pointed at that log. Everything else is turned off
+      # here, or each Sysmon event would arrive twice.
+      - id: windows-powershell-7
+        name: windows-powershell-7
+        package:
+          name: windows
+        inputs:
+          - type: winlog
+            enabled: true
+            streams:
+              - data_stream: {type: logs, dataset: windows.powershell_operational}
+                enabled: true
+                vars:
+                  - name: channel
+                    value: PowerShellCore/Operational
+              - data_stream: {type: logs, dataset: windows.powershell}
+                enabled: false
+              - data_stream: {type: logs, dataset: windows.sysmon_operational}
+                enabled: false
+              - data_stream: {type: logs, dataset: windows.forwarded}
+                enabled: false
+          - type: windows/metrics
+            enabled: false

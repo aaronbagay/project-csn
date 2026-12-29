@@ -1,0 +1,7 @@
+# Ansible's modules for Windows. Ubuntu's ansible package includes them. CI, which
+# installs only ansible-lint, gets them from this list.
+collections:
+  - name: ansible.windows
+    version: ">=3.3.0"
+  - name: community.windows
+    version: ">=3.1.0"

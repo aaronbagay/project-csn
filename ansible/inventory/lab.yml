@@ -1,3 +1,4 @@
+# The machines Ansible manages, in groups. A playbook picks a group by name.
 elastic:
   hosts:
     csn-elastic:
@@ -15,3 +16,12 @@ kali:
     ansible_user: csn
     ansible_ssh_private_key_file: ~/.ssh/csn_ed25519
     ansible_python_interpreter: /usr/bin/python3
+
+windows:
+  hosts:
+    csn-win11:
+      ansible_host: 10.10.20.10
+  vars:
+    ansible_user: csn
+    ansible_ssh_private_key_file: ~/.ssh/csn_ed25519
+    ansible_shell_type: cmd # what the SSH server on Windows opens

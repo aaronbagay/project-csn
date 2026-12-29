@@ -40,7 +40,7 @@ A purple-team home lab built as code. Every exercise follows the same loop: emul
 | --- | --- | --- | --- |
 | OPNsense | Lab gateway and firewall | Yes | Yes |
 | Elastic | SIEM and Fleet Server | Yes | Yes |
-| Windows 11 victim | Endpoint with Sysmon | Yes | No |
+| Windows 11 victim | Endpoint with Sysmon | Yes | Yes |
 | Kali | Attacker | Yes | Yes |
 | Linux victim | Endpoint with auditd | No | No |
 | Windows Server DC | Active Directory | No | No |
@@ -73,7 +73,8 @@ This table gets updated as each VM is brought under code.
 
    Windows installs itself in about 10 minutes and restarts a few times. Watch it in virt-manager. It is done when the lock screen appears and stays, not at the first login.
 9. **Activate Windows.** The evaluation needs the internet once to start its 90 days. Turn on the internet switch as in step 7, run `ssh -i ~/.ssh/csn_ed25519 csn@10.10.20.10 'cscript //nologo C:\Windows\System32\slmgr.vbs /ato'`, and turn the switch off again. Then run `scripts/verify-win11-vm.sh`. It must report `0 failed`.
-10. **Build the other VMs.** Not available yet.
+10. **Set up Windows as a victim.** With OPNsense, Elastic and Windows running, run `ansible-playbook windows.yml` in `ansible/`. It installs Sysmon, Elastic Agent, PowerShell 7 and Atomic Red Team's files, and needs no internet on the VM. From the repo root, run `scripts/verify-win11-tools.sh`. It must report `0 failed`.
+11. **Build the other VMs.** Not available yet.
 
 ## Scope and safety
 

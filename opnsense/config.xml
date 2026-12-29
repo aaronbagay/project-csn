@@ -152,6 +152,16 @@
 169.254.0.0/16</content>
             <description>Home LAN, this host, the lab: everything but the internet</description>
           </alias>
+          <!-- An alias can hold ports too. Agents check in with Fleet Server on
+               8220 and send their events to Elasticsearch on 9200. -->
+          <alias>
+            <enabled>1</enabled>
+            <name>elastic_ports</name>
+            <type>port</type>
+            <content>8220
+9200</content>
+            <description>Fleet Server and Elasticsearch</description>
+          </alias>
         </aliases>
       </Alias>
 
@@ -248,6 +258,20 @@
             <source_net>opt1</source_net>
             <destination_net>opt2</destination_net>
             <description>Victims can call back to the attacker (reverse shells)</description>
+          </rule>
+
+          <!-- Telemetry: the only way from a victim into management, to one address
+               and two ports. Kibana's port 5601 is not among them. -->
+          <rule>
+            <enabled>1</enabled>
+            <sequence>90</sequence>
+            <action>pass</action>
+            <interface>opt1</interface>
+            <protocol>TCP</protocol>
+            <source_net>opt1</source_net>
+            <destination_net>10.10.10.10</destination_net>
+            <destination_port>elastic_ports</destination_port>
+            <description>Victims can send events to Elastic</description>
           </rule>
         </rules>
       </Filter>

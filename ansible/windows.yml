@@ -1,0 +1,289 @@
+# windows.yml: turn the Windows 11 VM into a victim that Elastic can watch.
+#
+# Elastic has to be running with the Windows policy from kibana.yml.j2, and
+# OPNsense has to let victims reach it. Then, from the ansible/ folder:
+#   ansible-playbook windows.yml
+#
+# This computer downloads everything and copies it over, so the VM itself needs no
+# internet. A second run should report "changed=0".
+
+- name: Prepare on this computer
+  hosts: localhost
+  gather_facts: false
+
+  vars:
+    elastic_ip: "{{ hostvars['csn-elastic'].ansible_host }}"
+    # Every download is pinned to a version and checked against its checksum.
+    downloads:
+      - file: powershell.msi # 7.6.11
+        url: https://github.com/PowerShell/PowerShell/releases/download/v7.6.11/PowerShell-7.6.11-win-x64.msi
+        checksum: sha256:630c66f5d33cc658b30a3d1df597da9a02324a8704f4a912d20a99a09ab9db87
+      # The same version as elastic_version in elastic.yml.
+      - file: elastic-agent.zip # 9.5.9
+        url: https://artifacts.elastic.co/downloads/beats/elastic-agent/elastic-agent-9.5.9-windows-x86_64.zip
+        checksum: sha512:aaf5b88596f528a6cd315b51d95af00495544c8216465a78d8ecebb41b387187ee5d6b67c41476d15ed69062b62dee26954ab1767ddd1b84a195393ff7249182
+      # sysmon-modular: a community list of which events are worth logging.
+      - file: sysmonconfig.xml # 2026-10-14
+        url: https://github.com/olafhartong/sysmon-modular/releases/download/configs-a45dedb13a43/sysmonconfig.xml
+        checksum: sha256:64bec37ba849c5f2934a55d2a29e7ddfae46a30d56f7f2908d1f8a454898797e
+      # The same commit as in kali.yml.
+      - file: atomic-red-team.zip # 2026-11-06
+        url: https://github.com/redcanaryco/atomic-red-team/archive/a0e3f9bc69fed2fd711bd1f1aa87a40c33482fe6.zip
+        checksum: sha256:2392fb6dd4e6acea3e9087fc6ffde0f7c20a32e873ad191366afc8599fcc9ea2
+
+  tasks:
+    - name: Create the download folder
+      ansible.builtin.file:
+        path: ~/.cache/project-csn/windows
+        state: directory
+        mode: "0755"
+
+    - name: Download what gets installed
+      ansible.builtin.get_url:
+        url: "{{ item.url }}"
+        dest: "~/.cache/project-csn/windows/{{ item.file }}"
+        checksum: "{{ item.checksum }}"
+        mode: "0644"
+      loop: "{{ downloads }}"
+      loop_control:
+        label: "{{ item.file }}"
+
+    # Fleet made this token along with the policy. An agent that shows it is
+    # allowed to enroll, and gets that policy.
+    - name: Get the enrollment token of the Windows policy
+      ansible.builtin.uri:
+        url: "https://{{ elastic_ip }}:5601/api/fleet/enrollment_api_keys?kuery=policy_id:windows-policy"
+        ca_path: ~/.cache/project-csn/csn-ca.crt
+        url_username: elastic
+        url_password: "{{ hostvars['csn-elastic'].vault_elastic_password }}"
+        force_basic_auth: true
+      register: enrollment_tokens
+      failed_when: enrollment_tokens.status != 200 or not enrollment_tokens.json['items']
+      no_log: true
+
+- name: Set up the Windows victim
+  hosts: windows
+  gather_facts: false
+
+  vars:
+    elastic_ip: "{{ hostvars['csn-elastic'].ansible_host }}"
+    downloads_folder: ~/.cache/project-csn/windows # on this computer
+    lab_folder: C:\ProgramData\csn # on Windows, for files that have to stay
+    powershell_policies: HKLM:\SOFTWARE\Policies\Microsoft
+
+  tasks:
+    # Without the firewall rule, enrolling would fail later with a vague error.
+    - name: Check that OPNsense lets Windows reach Fleet Server and Elasticsearch
+      ansible.windows.win_wait_for:
+        host: "{{ elastic_ip }}"
+        port: "{{ item }}"
+        timeout: 10
+      loop: [8220, 9200]
+
+    # ---- SSH server ----
+
+    # sftp is how Ansible copies files. Its default line has no folder, and Windows
+    # can't find the program without one. powershell is what New-PSSession -HostName
+    # on Kali connects to, and works once PowerShell 7 is installed below. progra~1
+    # is the short name of "Program Files", because this file can't handle the space.
+    - name: Offer file copies and PowerShell 7 over SSH
+      community.windows.win_lineinfile:
+        path: C:\ProgramData\ssh\sshd_config
+        regexp: ^Subsystem\s+{{ item.name }}\s
+        line: Subsystem {{ item.name }} {{ item.command }}
+        insertafter: ^Subsystem\s+sftp\s
+      loop:
+        - { name: sftp, command: c:/progra~1/OpenSSH/sftp-server.exe }
+        - { name: powershell, command: c:/progra~1/powershell/7/pwsh.exe -sshs -NoLogo }
+      loop_control:
+        label: "{{ item.name }}"
+      notify: Restart the SSH server
+
+    # Handlers normally run at the very end, but the next copy needs this already.
+    - name: Restart the SSH server now if that changed anything
+      ansible.builtin.meta: flush_handlers
+
+    # Ansible keeps its connection open, and an open one still has the old settings.
+    - name: Connect again
+      ansible.builtin.meta: reset_connection
+
+    - name: Create a folder for the lab's files
+      ansible.windows.win_file:
+        path: "{{ lab_folder }}"
+        state: directory
+
+    # ---- What Windows itself logs ----
+
+    # Script block logging (event 4104) records the code that PowerShell runs, and
+    # module logging (event 4103) each command with its parameters. Windows
+    # PowerShell and PowerShell 7 each have their own switches.
+    - name: Log what PowerShell runs
+      ansible.windows.win_regedit:
+        path: "{{ powershell_policies }}\\{{ item.key }}"
+        name: "{{ item.name }}"
+        data: "{{ item.data }}"
+        type: "{{ item.type }}"
+      loop:
+        - { key: Windows\PowerShell\ScriptBlockLogging, name: EnableScriptBlockLogging, data: 1, type: dword }
+        - { key: Windows\PowerShell\ModuleLogging, name: EnableModuleLogging, data: 1, type: dword }
+        - { key: Windows\PowerShell\ModuleLogging\ModuleNames, name: "*", data: "*", type: string }
+        - { key: PowerShellCore\ScriptBlockLogging, name: EnableScriptBlockLogging, data: 1, type: dword }
+        - { key: PowerShellCore\ModuleLogging, name: EnableModuleLogging, data: 1, type: dword }
+        - { key: PowerShellCore\ModuleLogging\ModuleNames, name: "*", data: "*", type: string }
+      loop_control:
+        label: "{{ item.key }}"
+
+    # Events 5152 (packet dropped) and 5157 (connection blocked), which the port
+    # scan rule from Lab 01 looks for. Windows doesn't log them by default.
+    - name: Log what Windows Firewall blocks
+      ansible.windows.win_audit_policy_system:
+        subcategory: "{{ item }}"
+        audit_type: failure
+      loop:
+        - Filtering Platform Packet Drop
+        - Filtering Platform Connection
+
+    # ---- Defender ----
+
+    # Defender stays on, but leaves Atomic Red Team's own files alone. The first
+    # folder is for tests started on Windows, the other two for tests from Kali. It
+    # still watches what the tests do.
+    - name: Keep Defender away from Atomic Red Team's folders
+      ansible.windows.win_powershell:
+        script: |
+          $folders = 'C:\AtomicRedTeam',
+              "$env:LOCALAPPDATA\Temp\AtomicRedTeam",
+              "$env:LOCALAPPDATA\Temp\ExternalPayloads"
+          $missing = $folders | Where-Object { $_ -notin (Get-MpPreference).ExclusionPath }
+          if ($missing) { Add-MpPreference -ExclusionPath $missing }
+          $Ansible.Changed = [bool]$missing
+
+    # ---- PowerShell 7 ----
+
+    - name: Copy the PowerShell 7 installer
+      ansible.windows.win_copy:
+        src: "{{ downloads_folder }}/powershell.msi"
+        dest: "{{ lab_folder }}\\powershell.msi"
+
+    # REGISTER_MANIFEST creates the event log that PowerShell 7 writes to.
+    - name: Install PowerShell 7
+      ansible.windows.win_package:
+        path: "{{ lab_folder }}\\powershell.msi"
+        arguments: REGISTER_MANIFEST=1 ADD_PATH=1
+        state: present
+
+    # ---- Sysmon ----
+
+    # Sysmon is part of Windows 11 now, as an optional feature.
+    - name: Turn on the Sysmon feature
+      ansible.windows.win_optional_feature:
+        name: Sysmon
+        state: present
+
+    - name: Copy the Sysmon configuration
+      ansible.windows.win_copy:
+        src: "{{ downloads_folder }}/sysmonconfig.xml"
+        dest: "{{ lab_folder }}\\sysmonconfig.xml"
+
+    # "sysmon -c" prints the active configuration with the hash of its file, which
+    # shows whether there is anything to do. -i installs Sysmon with a
+    # configuration, and "-c <file>" gives an installed Sysmon a new one.
+    - name: Run Sysmon with this configuration
+      ansible.windows.win_powershell:
+        script: |
+          $file = '{{ lab_folder }}\sysmonconfig.xml'
+          $installed = Get-Service Sysmon -ErrorAction Ignore
+          if ($installed -and (sysmon.exe -c | Out-String) -match (Get-FileHash $file).Hash) {
+              $Ansible.Changed = $false
+              return
+          }
+          if ($installed) { sysmon.exe -c $file } else { sysmon.exe -accepteula -i $file }
+          if ($LASTEXITCODE -ne 0) { throw "sysmon.exe failed: $LASTEXITCODE" }
+
+    # ---- Elastic Agent ----
+
+    # The agent checks Fleet Server's certificate with this at every connection, so
+    # the file has to stay.
+    - name: Copy the lab CA certificate
+      ansible.windows.win_copy:
+        src: ~/.cache/project-csn/csn-ca.crt
+        dest: "{{ lab_folder }}\\csn-ca.crt"
+
+    - name: Look for an installed Elastic Agent
+      ansible.windows.win_stat:
+        path: C:\Program Files\Elastic\Agent\elastic-agent.exe
+      register: agent
+
+    - name: Install Elastic Agent
+      when: not agent.stat.exists
+      block:
+        - name: Copy Elastic Agent
+          ansible.windows.win_copy:
+            src: "{{ downloads_folder }}/elastic-agent.zip"
+            dest: "{{ lab_folder }}\\elastic-agent.zip"
+
+        - name: Create a folder to unpack it in
+          ansible.windows.win_file:
+            path: "{{ lab_folder }}\\elastic-agent"
+            state: directory
+
+        # --strip-components=1 leaves out the outer folder, which has the version in
+        # its name.
+        - name: Unpack Elastic Agent
+          ansible.windows.win_command:
+            cmd: tar.exe -xf elastic-agent.zip -C elastic-agent --strip-components=1
+            chdir: "{{ lab_folder }}"
+
+        - name: Install and enroll it
+          ansible.windows.win_command:
+            argv:
+              - "{{ lab_folder }}\\elastic-agent\\elastic-agent.exe"
+              - install
+              - --non-interactive
+              - "--url=https://{{ elastic_ip }}:8220"
+              - "--enrollment-token={{ hostvars['localhost'].enrollment_tokens.json['items'][0].api_key }}"
+              - "--certificate-authorities={{ lab_folder }}\\csn-ca.crt"
+          no_log: true # the token is a password too
+
+        - name: Delete the installation files
+          ansible.windows.win_file:
+            path: "{{ lab_folder }}\\{{ item }}"
+            state: absent
+          loop: [elastic-agent, elastic-agent.zip]
+
+    # ---- Atomic Red Team ----
+
+    # Kali sends its tests over SSH. These files are for tests started on Windows
+    # itself, and for the scripts and documents that some tests open.
+    - name: Look for Atomic Red Team
+      ansible.windows.win_stat:
+        path: C:\AtomicRedTeam\atomics
+      register: atomics
+
+    - name: Install Atomic Red Team's files
+      when: not atomics.stat.exists
+      # Ansible copies to a temporary folder first. Keep that in the folder that
+      # Defender skips too, or it deletes the file on the way.
+      vars:
+        ansible_remote_tmp: C:\AtomicRedTeam
+      block:
+        - name: Copy the files
+          ansible.windows.win_copy:
+            src: "{{ downloads_folder }}/atomic-red-team.zip"
+            dest: C:\AtomicRedTeam\atomic-red-team.zip
+
+        - name: Unpack them
+          ansible.windows.win_command:
+            cmd: tar.exe -xf atomic-red-team.zip --strip-components=1
+            chdir: C:\AtomicRedTeam
+
+        - name: Delete the zip file
+          ansible.windows.win_file:
+            path: C:\AtomicRedTeam\atomic-red-team.zip
+            state: absent
+
+  handlers:
+    - name: Restart the SSH server
+      ansible.windows.win_service:
+        name: sshd
+        state: restarted
