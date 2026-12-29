@@ -1,0 +1,21 @@
+- name: Install the attack tools
+  hosts: kali
+  become: true
+
+  vars:
+    kali_tools:
+     - nmap
+
+  tasks:
+    - name: Check that internet switch is on
+      ansible.builtin.wait_for:
+        host: 9.9.9.9
+        port: 53
+        timeout: 10
+        msg: Kali has no internet. Turn on the internet switch in OPNsense.
+
+    - name: Install the attack tools
+      ansible.builtin.apt:
+        name: "{{ kali_tools }}"
+        state: present
+        update_cache: true
