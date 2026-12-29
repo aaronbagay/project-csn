@@ -13,6 +13,7 @@ A purple-team home lab built as code. Every exercise follows the same loop: emul
 | `terraform/` | Libvirt networks, disks and VMs. |
 | `opnsense/` | The firewall's configuration imported at first boot. |
 | `cloud-init/` | First-boot settings for the Ubuntu and Kali VMs: login, name and network. |
+| `windows/` | The answer file and setup script for the unattended Windows 11 install. |
 | `ansible/` | Configuration of the VMs: Elastic stack, agents, Atomic Red Team, attacker tooling. |
 | `scripts/` | Host setup and verification scripts. |
 | `docs/` | Host setup guide, architecture notes and decision records. |
@@ -39,7 +40,7 @@ A purple-team home lab built as code. Every exercise follows the same loop: emul
 | --- | --- | --- | --- |
 | OPNsense | Lab gateway and firewall | Yes | Yes |
 | Elastic | SIEM and Fleet Server | Yes | Yes |
-| Windows 11 victim | Endpoint with Sysmon | No | No |
+| Windows 11 victim | Endpoint with Sysmon | Yes | No |
 | Kali | Attacker | Yes | Yes |
 | Linux victim | Endpoint with auditd | No | No |
 | Windows Server DC | Active Directory | No | No |
@@ -62,7 +63,17 @@ This table gets updated as each VM is brought under code.
 5. **Install Elastic.** Run `scripts/prepare-elastic-secrets.sh`. Then, in `ansible/`, run `ansible-playbook elastic.yml`. From the repo root, run `scripts/verify-elastic.sh`. It must report `0 failed`. Kibana is at `https://10.10.10.10:5601`.
 6. **Start the Kali VM.** With the firewall running and its internet switch off, run `virsh -c qemu:///system start csn-kali`, then `scripts/verify-kali-vm.sh`. It must report `0 failed`.
 7. **Install the attack tools.** In the OPNsense web GUI at `https://10.10.10.1`, enable the rule "SWITCH: internet for victim and attacker" and apply. In `ansible/`, run `ansible-playbook kali.yml`. Disable the rule again and apply. From the repo root, run `scripts/verify-kali-tools.sh`. It must report `0 failed`.
-8. **Build the other VMs.** Not available yet.
+8. **Install Windows 11.** Download the Windows 11 Enterprise evaluation ISO (64-bit, English) from Microsoft's Evaluation Center and run `scripts/prepare-win11.sh <path to the ISO>`. Then run `terraform apply` in `terraform/`. If it changes the management network, shut down the running VMs first. Start the firewall, then the Windows VM, and press a key for it so that it starts from the disc:
+
+   ```bash
+   export LIBVIRT_DEFAULT_URI=qemu:///system
+   virsh start csn-win11
+   for _ in {1..8}; do virsh send-key csn-win11 KEY_SPACE; sleep 1; done
+   ```
+
+   Windows installs itself in about 10 minutes and restarts a few times. Watch it in virt-manager. It is done when the lock screen appears and stays, not at the first login.
+9. **Activate Windows.** The evaluation needs the internet once to start its 90 days. Turn on the internet switch as in step 7, run `ssh -i ~/.ssh/csn_ed25519 csn@10.10.20.10 'cscript //nologo C:\Windows\System32\slmgr.vbs /ato'`, and turn the switch off again. Then run `scripts/verify-win11-vm.sh`. It must report `0 failed`.
+10. **Build the other VMs.** Not available yet.
 
 ## Scope and safety
 
