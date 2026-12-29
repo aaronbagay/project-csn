@@ -12,7 +12,7 @@ A purple-team home lab built as code. Every exercise follows the same loop: emul
 | `detections/` | Detection rules as files: Sigma sources and exported Elastic rules, one per technique. |
 | `terraform/` | Libvirt networks, disks and VMs. |
 | `opnsense/` | The firewall's configuration imported at first boot. |
-| `cloud-init/` | First-boot settings for the Ubuntu VMs: login, name and network.|
+| `cloud-init/` | First-boot settings for the Ubuntu and Kali VMs: login, name and network. |
 | `ansible/` | Configuration of the VMs: Elastic stack, agents, Atomic Red Team, attacker tooling. |
 | `scripts/` | Host setup and verification scripts. |
 | `docs/` | Host setup guide, architecture notes and decision records. |
@@ -40,7 +40,7 @@ A purple-team home lab built as code. Every exercise follows the same loop: emul
 | OPNsense | Lab gateway and firewall | Yes | Yes |
 | Elastic | SIEM and Fleet Server | Yes | Yes |
 | Windows 11 victim | Endpoint with Sysmon | No | No |
-| Kali | Attacker | No | No |
+| Kali | Attacker | Yes | No |
 | Linux victim | Endpoint with auditd | No | No |
 | Windows Server DC | Active Directory | No | No |
 | Zeek/Suricata sensor | Network detection | No | No |
@@ -56,11 +56,12 @@ This table gets updated as each VM is brought under code.
 ## Rebuilding the lab
 
 1. **Prepare the host.** Run `scripts/install-host-prereqs.sh`, log out and back in, then run `scripts/verify-host.sh`. It must report `0 failed`. See [`docs/host-setup.md`](docs/host-setup.md).
-2. **Create the networks and the firewall VM.** Run `scripts/prepare-opnsense.sh` and `scripts/prepare-elastic.sh`. Then, in `terraform/`, run `terraform init` and `terraform apply`. From the repo root, run `scripts/verify-networks.sh`. It must report `0 failed`.
+2. **Create the networks and the VMs.** Run `scripts/prepare-opnsense.sh`, `scripts/prepare-elastic.sh` and `scripts/prepare-kali.sh`, in that order. Then, in `terraform/`, run `terraform init` and `terraform apply`. From the repo root, run `scripts/verify-networks.sh`. It must report `0 failed`.
 3. **Set up the firewall.** Start it with `virsh -c qemu:///system start --console csn-opnsense`, press Enter at the configuration importer prompt and type `cd0`. Then run `scripts/verify-opnsense.sh`. It must report `0 failed`.
-4. **Start the Elastic VM.** With the firewall running, run `virsh -c qemu:///system start csn-elastic`, then `scripts/verify-elastic-vm.sh`, It must report `0 failed`.
+4. **Start the Elastic VM.** With the firewall running, run `virsh -c qemu:///system start csn-elastic`, then `scripts/verify-elastic-vm.sh`. It must report `0 failed`.
 5. **Install Elastic.** Run `scripts/prepare-elastic-secrets.sh`. Then, in `ansible/`, run `ansible-playbook elastic.yml`. From the repo root, run `scripts/verify-elastic.sh`. It must report `0 failed`. Kibana is at `https://10.10.10.10:5601`.
-6. **Build other VMs.** Not available yet.
+6. **Start the Kali VM.** With the firewall running and its internet switch off, run `virsh -c qemu:///system start csn-kali`, then `scripts/verify-kali-vm.sh`. It must report `0 failed`. Installing the attack tools on it is not available yet.
+7. **Build the other VMs.** Not available yet.
 
 ## Scope and safety
 

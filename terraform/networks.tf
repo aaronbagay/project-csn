@@ -14,6 +14,12 @@ resource "libvirt_network" "management" {
       prefix  = 24
     }
   ]
+
+  routes = [{
+    address = "10.10.30.0"
+    prefix  = 24
+    gateway = "10.10.10.1"
+  }]
 }
 
 resource "libvirt_network" "victim" {
