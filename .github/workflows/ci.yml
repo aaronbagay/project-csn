@@ -71,7 +71,6 @@ jobs:
         with:
           python-version: "3.12"
       - run: pip install ansible-lint
-      - run: ansible-galaxy collection install -r ansible/requirements.yml
       - run: ansible-lint ansible/
 
   sigma:
