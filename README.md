@@ -52,7 +52,7 @@ This table gets updated as each VM is brought under code.
 
 | Technique | Lab | Detected on first run | Rule |
 | --- | --- | --- | --- |
-| *Entries are added with each completed lab.* | | | |
+| T1046 Network Service Discovery | [Lab 01](labs/Lab01-T1046-port-scan.md) | Yes, by hunting | [CSN - Port Scan against Windows](detections/elastic/T1046-port-scan-windows.ndjson) |
 
 ## Rebuilding the lab
 

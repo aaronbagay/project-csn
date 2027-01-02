@@ -6,4 +6,4 @@ Before publishing a report, check it for real hostnames, usernames, internal add
 
 | Lab | Technique | ATT&CK | Verdict |
 | --- | --- | --- | --- |
-| | | | |
+| [Lab 01](Lab01-T1046-port-scan.md) | Network Service Discovery (port scan) | T1046 | Gap remains |
